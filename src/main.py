@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from constraints import is_feasible
+from evaluator import simple_lower_bound, validate_solution
+from experiments import run_experiments
+from heuristics import baseline_results
+from ig_vns import IGVNSConfig, run_ig_vns
+from qlearning import QLearningOperatorSelector
+from visualize import plot_comparison, plot_convergence, plot_gantt, write_convergence_csv
+
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT_DIR = ROOT / "outputs"
+
+
+def run_baseline() -> None:
+    for name, cmax, seq, elapsed in baseline_results(random_runs=30):
+        print(f"{name:22s} Cmax={cmax:4d} feasible={is_feasible(seq)} time={elapsed:.3f}s")
+        print("  " + "-".join(map(str, seq)))
+
+
+def run_final(time_limit: float = 12.0, seed: int = 0) -> None:
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    ig = run_ig_vns(IGVNSConfig(seed=seed, time_limit=time_limit, max_iterations=6000, local_search_rounds=1))
+    selector = QLearningOperatorSelector(seed=seed)
+    qig = run_ig_vns(IGVNSConfig(seed=seed, time_limit=time_limit, max_iterations=6000, local_search_rounds=1), selector=selector)
+    best_label, best_result = min([("IG-VNS", ig), ("QIG-VNS", qig)], key=lambda item: item[1].best_cmax)
+    validation = validate_solution(best_result.best_sequence)
+    payload = {
+        "algorithm": best_label,
+        "best_cmax": best_result.best_cmax,
+        "best_sequence": best_result.best_sequence,
+        "feasible": validation["feasible"],
+        "lower_bound": validation["lower_bound"],
+        "gap_to_lower_bound_percent": round((best_result.best_cmax - simple_lower_bound()) / simple_lower_bound() * 100, 2),
+        "machine_workloads": validation["machine_workloads"],
+        "ig_vns": {"best_cmax": ig.best_cmax, "elapsed_time": round(ig.elapsed_time, 4), "metadata": ig.metadata},
+        "qig_vns": {"best_cmax": qig.best_cmax, "elapsed_time": round(qig.elapsed_time, 4), "metadata": qig.metadata},
+    }
+    (OUTPUT_DIR / "best_solution.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_convergence_csv(OUTPUT_DIR / "convergence.csv", {"IG-VNS": ig.best_history, "QIG-VNS": qig.best_history})
+    plot_gantt(best_result.best_sequence, OUTPUT_DIR / "gantt.png")
+    plot_convergence({"IG-VNS": ig.best_history, "QIG-VNS": qig.best_history}, OUTPUT_DIR / "convergence.png")
+    rows = run_experiments(OUTPUT_DIR, random_runs=10, ig_runs=3, qig_runs=3, time_limit=max(3.0, time_limit / 2))
+    plot_comparison(OUTPUT_DIR / "experiment_summary.csv", OUTPUT_DIR / "comparison.png")
+    print(f"Best algorithm: {best_label}")
+    print(f"Best Cmax: {best_result.best_cmax}")
+    print("Best sequence: " + "-".join(map(str, best_result.best_sequence)))
+    print(f"Feasibility check passed: {validation['feasible']}")
+    print(f"Lower bound: {validation['lower_bound']}, gap: {payload['gap_to_lower_bound_percent']}%")
+    print(f"Output files saved to: {OUTPUT_DIR}")
+
+
+def run_qlearning(time_limit: float = 12.0, seed: int = 0) -> None:
+    selector = QLearningOperatorSelector(seed=seed)
+    result = run_ig_vns(IGVNSConfig(seed=seed, time_limit=time_limit, max_iterations=6000), selector=selector)
+    print(f"QIG-VNS Cmax={result.best_cmax} feasible={is_feasible(result.best_sequence)} time={result.elapsed_time:.3f}s")
+    print("Sequence: " + "-".join(map(str, result.best_sequence)))
+    print("Operator usage:", selector.usage_count)
+    print("Operator improvement:", selector.improvement_count)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Problem 2 PFSP solver")
+    parser.add_argument("--mode", choices=["baseline", "final", "experiment", "qlearning"], default="final")
+    parser.add_argument("--time-limit", type=float, default=12.0)
+    parser.add_argument("--seed", type=int, default=0)
+    args = parser.parse_args()
+    if args.mode == "baseline":
+        run_baseline()
+    elif args.mode == "experiment":
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        run_experiments(OUTPUT_DIR)
+        plot_comparison(OUTPUT_DIR / "experiment_summary.csv", OUTPUT_DIR / "comparison.png")
+        print(f"Experiment files saved to: {OUTPUT_DIR}")
+    elif args.mode == "qlearning":
+        run_qlearning(args.time_limit, args.seed)
+    else:
+        run_final(args.time_limit, args.seed)
+
+
+if __name__ == "__main__":
+    main()

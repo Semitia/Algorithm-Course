@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import math
+import random
+import time
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+
+from constraints import ensure_feasible
+from evaluator import makespan
+from heuristics import neh_plus_insertion_local_search
+from neighborhoods import block_destroy, greedy_reconstruct, random_destroy, swap_move, block_insertion_move, vns_local_search
+from qlearning import OperatorSelector, QLearningOperatorSelector, reward_from_result, state_from_delta
+
+
+@dataclass
+class IGVNSConfig:
+    max_iterations: int = 5000
+    time_limit: float = 20.0
+    destroy_size: int = 3
+    temperature: float = 8.0
+    local_search_rounds: int = 1
+    seed: int = 0
+    use_repair: bool = True
+
+
+@dataclass
+class IGVNSResult:
+    best_sequence: List[int]
+    best_cmax: int
+    best_history: List[int]
+    current_history: List[int]
+    elapsed_time: float
+    metadata: Dict[str, object] = field(default_factory=dict)
+
+
+def _apply_action(sequence: List[int], action: int, config: IGVNSConfig, rng: random.Random) -> List[int]:
+    n = len(sequence)
+    if action in (0, 1, 2):
+        d = min(n - 1, action + 2)
+        partial, removed = random_destroy(sequence, d, rng)
+        return greedy_reconstruct(partial, removed)
+    if action == 3:
+        i, j = rng.sample(range(n), 2)
+        return ensure_feasible(swap_move(sequence, i, j))
+    if action == 4:
+        length = min(config.destroy_size, rng.randint(2, 4), n - 1)
+        start = rng.randrange(0, n - length + 1)
+        pos = rng.randrange(0, n - length + 1)
+        return ensure_feasible(block_insertion_move(sequence, start, length, pos))
+    if rng.random() < 0.5:
+        partial, removed = block_destroy(sequence, min(config.destroy_size + 1, n - 1), rng)
+    else:
+        partial, removed = random_destroy(sequence, min(config.destroy_size + 1, n - 1), rng)
+    return greedy_reconstruct(partial, removed)
+
+
+def run_ig_vns(config: IGVNSConfig, selector: Optional[OperatorSelector] = None) -> IGVNSResult:
+    rng = random.Random(config.seed)
+    start_time = time.perf_counter()
+    current = vns_local_search(neh_plus_insertion_local_search(), max_rounds=config.local_search_rounds)
+    current_cmax = makespan(current)
+    best = current[:]
+    best_cmax = current_cmax
+    best_history = [best_cmax]
+    current_history = [current_cmax]
+    no_improve_count = 0
+    state = 2
+
+    for iteration in range(config.max_iterations):
+        if time.perf_counter() - start_time >= config.time_limit:
+            break
+        action = selector.select(state) if selector else rng.randrange(6)
+        candidate = _apply_action(current, action, config, rng)
+        candidate = vns_local_search(candidate, max_rounds=config.local_search_rounds)
+        candidate_cmax = makespan(candidate)
+        old_current = current_cmax
+        old_best = best_cmax
+        accepted = candidate_cmax <= current_cmax
+        if not accepted:
+            temperature = max(0.001, config.temperature * (0.995 ** iteration))
+            accepted = rng.random() < math.exp(-(candidate_cmax - current_cmax) / temperature)
+        if accepted:
+            current, current_cmax = candidate, candidate_cmax
+        if candidate_cmax < best_cmax:
+            best, best_cmax = candidate[:], candidate_cmax
+            no_improve_count = 0
+        else:
+            no_improve_count += 1
+        next_state = state_from_delta(candidate_cmax, old_current, old_best, no_improve_count)
+        if selector:
+            reward = reward_from_result(candidate_cmax, old_current, old_best, accepted)
+            selector.update(state, action, reward, next_state)
+        state = next_state
+        best_history.append(best_cmax)
+        current_history.append(current_cmax)
+
+    metadata: Dict[str, object] = {"iterations": len(best_history) - 1}
+    if isinstance(selector, QLearningOperatorSelector):
+        metadata.update(
+            {
+                "q_table": selector.serializable_q_table(),
+                "operator_usage": selector.usage_count,
+                "operator_improvement": selector.improvement_count,
+            }
+        )
+    return IGVNSResult(
+        best_sequence=best,
+        best_cmax=best_cmax,
+        best_history=best_history,
+        current_history=current_history,
+        elapsed_time=time.perf_counter() - start_time,
+        metadata=metadata,
+    )
