@@ -6,6 +6,7 @@ from pathlib import Path
 
 from constraints import is_feasible
 from evaluator import simple_lower_bound, validate_solution
+from exact_solver import load_incumbent_sequence, solve_exact_reference, write_exact_result
 from experiments import run_experiments
 from heuristics import baseline_results
 from ig_vns import IGVNSConfig, run_ig_vns
@@ -64,11 +65,29 @@ def run_qlearning(time_limit: float = 12.0, seed: int = 0) -> None:
     print("Operator improvement:", selector.improvement_count)
 
 
+def run_exact(time_limit: float = 300.0, workers: int = 8) -> None:
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    incumbent = load_incumbent_sequence(OUTPUT_DIR)
+    result = solve_exact_reference(time_limit=time_limit, workers=workers, incumbent_sequence=incumbent)
+    write_exact_result(OUTPUT_DIR / "exact_reference.json", result)
+    data = result.to_dict()
+    print(f"CP-SAT status: {data['status']}")
+    print(f"Objective: {data['objective_value']}")
+    print(f"Best bound: {data['best_bound']}")
+    print(f"Gap: {data['gap_percent']}%")
+    print(f"Feasible: {data['feasible']}")
+    if result.sequence:
+        print("Sequence: " + "-".join(map(str, result.sequence)))
+    print(f"Elapsed time: {data['elapsed_time']}s")
+    print(f"Result saved to: {OUTPUT_DIR / 'exact_reference.json'}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Problem 2 PFSP solver")
-    parser.add_argument("--mode", choices=["baseline", "final", "experiment", "qlearning"], default="final")
+    parser.add_argument("--mode", choices=["baseline", "final", "experiment", "qlearning", "exact"], default="final")
     parser.add_argument("--time-limit", type=float, default=12.0)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args()
     if args.mode == "baseline":
         run_baseline()
@@ -79,6 +98,8 @@ def main() -> None:
         print(f"Experiment files saved to: {OUTPUT_DIR}")
     elif args.mode == "qlearning":
         run_qlearning(args.time_limit, args.seed)
+    elif args.mode == "exact":
+        run_exact(args.time_limit, args.workers)
     else:
         run_final(args.time_limit, args.seed)
 

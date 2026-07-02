@@ -152,7 +152,44 @@ Feasible = True
 Gap to lower bound = 22.27%
 ```
 
-## 5. 图表输出
+
+## 5. OR-Tools CP-SAT 精确验证器
+
+为了给启发式算法提供更强的参考，本项目新增了 OR-Tools CP-SAT 验证器。使用方式为：
+
+```bash
+conda activate DeepLearning
+python src/main.py --mode exact --time-limit 60 --workers 8
+```
+
+建模方式如下：
+
+- `job_at_pos[i]` 表示排列第 `i` 个位置上的工件；
+- `pos_of_job[j]` 表示工件 `j` 在排列中的位置；
+- 使用 `AddInverse(job_at_pos, pos_of_job)` 保证二者互为逆映射，也就保证得到的是完整排列；
+- 对所有 `a in A, b in B` 添加 `pos_of_job[a] < pos_of_job[b]`；
+- 用 `AddElement` 根据当前位置工件编号读取对应机器加工时间；
+- 用 PFSP 完工时间递推约束计算 `Cmax`，并最小化最后位置、最后机器的完工时间。
+
+60 秒运行结果如下：
+
+```text
+Status = FEASIBLE
+Objective = 560
+Best bound = 493
+Gap = 11.9643%
+Feasible = True
+```
+
+CP-SAT 找到的参考序列为：
+
+```text
+17-12-2-3-6-5-4-1-28-14-19-25-23-24-15-11-13-10-26-21-9-27-7-8-20-22-18-16
+```
+
+该结果说明：开源工业级求解器在 60 秒内也找到了 `Cmax = 560` 的可行解，与本项目 IG-VNS 的最好结果一致；但当前下界为 `493`，状态为 `FEASIBLE`，因此还不能声称已经证明全局最优。若需要严格证明最优，可继续增加运行时间，或使用 IBM CP Optimizer、Gurobi、CPLEX、FICO Xpress 等商业求解器进一步验证。
+
+## 6. 图表输出
 
 程序自动生成以下图表，可直接插入最终 Word 报告：
 
@@ -166,13 +203,13 @@ Gap to lower bound = 22.27%
 
 ![Comparison](../outputs/comparison.png)
 
-## 6. 结论
+## 7. 结论
 
 简单规则算法中，Random、SPT、LPT 与原始顺序相比仍有较大差距。约束 NEH 将 `Cmax` 降到 571，说明针对 PFSP 的构造启发式非常有效。加入插入局部搜索后进一步降到 561。最终 IG-VNS 在短时间实验中得到 `Cmax = 560` 的可行解，优于已有 NEH 局部搜索结果。
 
 QIG-VNS 已实现 Q-learning 算子选择框架，可输出 Q 表、算子使用次数和改进次数。受单实例规模与运行时间影响，本次短实验中 QIG-VNS 与 IG-VNS 差距不大，但它提供了与课程“机器学习和优化算法结合”主题一致的扩展方向。
 
-## 7. 主要源码文件
+## 8. 主要源码文件
 
 - `src/data.py`：加工时间、工件集合、机器集合、前后约束集合。
 - `src/constraints.py`：排列检查、前后约束检查、序列修复。
@@ -186,7 +223,7 @@ QIG-VNS 已实现 Q-learning 算子选择框架，可输出 Q 表、算子使用
 - `src/visualize.py`：甘特图、收敛图、对比图。
 - `src/main.py`：命令行入口。
 
-## 8. 参考资料
+## 9. 参考资料
 
 1. Nawaz, M., Enscore, E. E., Ham, I. A heuristic algorithm for the m-machine, n-job flow-shop sequencing problem. Omega, 1983.
 2. Ruiz, R., Stutzle, T. A simple and effective iterated greedy algorithm for the permutation flowshop scheduling problem. European Journal of Operational Research, 2007.
