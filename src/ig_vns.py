@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from constraints import ensure_feasible
 from data import PROCESSING_TIMES, get_machines
@@ -22,6 +22,7 @@ class VNSConfig:
     seed: int = 0
     stagnation_threshold: int = 10
     strong_shake_trials: int = 4
+    target_cmax_values: Tuple[int, ...] = ()
 
 
 @dataclass
@@ -153,9 +154,14 @@ def run_vns(config: VNSConfig, selector: Optional[OperatorSelector] = None) -> V
     strong_shake_count = 0
     last_action = -1
     last_reward = 0.0
+    target_hit_times: Dict[int, float] = {}
+    for target in config.target_cmax_values:
+        if best_cmax <= target:
+            target_hit_times[target] = 0.0
 
     for iteration in range(config.max_iterations):
-        if time.perf_counter() - start_time >= config.time_limit:
+        elapsed_now = time.perf_counter() - start_time
+        if elapsed_now >= config.time_limit:
             break
         strong_shake_available = no_improve_count >= config.stagnation_threshold
         features = build_state_features(
@@ -192,6 +198,10 @@ def run_vns(config: VNSConfig, selector: Optional[OperatorSelector] = None) -> V
         if candidate_cmax < best_cmax:
             best, best_cmax = candidate[:], candidate_cmax
             no_improve_count = 0
+            elapsed_best = time.perf_counter() - start_time
+            for target in config.target_cmax_values:
+                if best_cmax <= target and target not in target_hit_times:
+                    target_hit_times[target] = elapsed_best
         else:
             no_improve_count += 1
         next_state = state_from_delta(candidate_cmax, old_current, old_best, no_improve_count)
@@ -209,6 +219,7 @@ def run_vns(config: VNSConfig, selector: Optional[OperatorSelector] = None) -> V
         "shaking_success_count": success_count,
         "shaking_usage_count": usage_count,
         "strong_shake_count": strong_shake_count,
+        "target_hit_times": {str(target): round(value, 6) for target, value in sorted(target_hit_times.items())},
     }
     if isinstance(selector, QLearningOperatorSelector):
         metadata.update(

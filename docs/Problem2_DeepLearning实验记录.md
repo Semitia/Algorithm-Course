@@ -263,3 +263,45 @@ Cmax = 557
 ```
 
 这个结论比只报告单次最优更稳健，也能回应“是否被少数 seed 限制”的问题。
+
+## 10. Time-to-target 补充实验
+
+固定时间终点分布仍然不能完全反映搜索效率，因此补充 time-to-target 实验，记录算法首次达到某个目标 Cmax 的时间。
+
+实验命令：
+
+```bash
+conda activate DeepLearning
+python src/time_to_target_experiment.py ^
+  --seed-count 30 ^
+  --time-limit 12 ^
+  --targets 560 559 557 ^
+  --output-dir outputs/time_to_target
+```
+
+结果如下：
+
+| Algorithm | Target | Hit Count | Hit Rate | Mean Hit Time(s) | Best Final |
+|---|---:|---:|---:|---:|---:|
+| VNS | 560 | 18/30 | 0.6000 | 6.3446 | 554 |
+| Q-VNS | 560 | 14/30 | 0.4667 | 5.6574 | 557 |
+| DL-VNS | 560 | 23/30 | 0.7667 | 7.3680 | 556 |
+| VNS | 559 | 4/30 | 0.1333 | 8.2759 | 554 |
+| Q-VNS | 559 | 3/30 | 0.1000 | 9.3406 | 557 |
+| DL-VNS | 559 | 4/30 | 0.1333 | 9.3271 | 556 |
+| VNS | 557 | 1/30 | 0.0333 | 8.4992 | 554 |
+| Q-VNS | 557 | 1/30 | 0.0333 | 9.8410 | 557 |
+| DL-VNS | 557 | 1/30 | 0.0333 | 13.8660 | 556 |
+
+该实验说明：
+
+- 若目标设为 `Cmax <= 560`，DL-VNS 命中率最高，说明其短时稳定性较好；
+- Q-VNS 达到 `560` 的平均命中时间最短，但命中率低于 DL-VNS；
+- 若目标收紧到 `559` 或 `557`，三种算法命中率都很低，结果主要受随机搜索路径影响；
+- VNS 仍然具有更强的深挖潜力，因为它在 30 seed 中找到了 `Cmax = 554`。
+
+因此，最终评价不能只看固定时间末尾的平均 Cmax，也应同时报告 time-to-target。对本项目而言，较合理的结论是：
+
+```text
+DL-VNS 对达到 Cmax <= 560 的短时稳定性有帮助；Q-VNS 在部分 seed 上达到目标更快；传统 VNS 的随机探索能力更强，仍然产生当前 best-known solution Cmax = 554。
+```

@@ -243,3 +243,28 @@ outputs/small_benchmark_analysis.csv
 
 - `experiment_analysis.csv` 面向原 28 工件实例，使用 `BKS = 560` 计算 RPD 和 hit rate。
 - `small_benchmark_analysis.csv` 面向小规模 benchmark，使用 OR-Tools/参考解计算 RPD 和 hit rate。
+
+## 7. 文献中的常见做法
+
+结合 `docs/articles` 中几篇 VNS/混合元启发式论文，较成熟的评价方式通常包括：
+
+- 固定时间预算下多次运行。Hemmelmayr 等人的 VNS 论文对每个实例运行多次，并设置统一时间限制。
+- 报告 best、average、standard deviation 和 average time。对于随机算法，只报单次最好值不充分。
+- 使用 best-known solution、optimal solution 或 lower bound 计算 percent deviation / gap。
+- 统计命中最优或参考解的次数，例如 `# opt found`、`# best found`。
+- 在调参和消融中比较不同算法配置的平均 rank 或箱线图，而不是只看一个实例。
+- 对混合算法，报告各阶段带来的 improvement%，例如初始解到 VNS、VNS 到最终精确优化模块的改进比例。
+
+因此，本项目最终采用：
+
+```text
+best / mean / worst / std
+RPD to BKS
+gap to lower bound
+hit count / hit rate
+mean time
+time-to-target
+ablation across algorithm modules
+```
+
+这套指标能同时评价解质量、稳定性、速度、随机性和模块贡献。
