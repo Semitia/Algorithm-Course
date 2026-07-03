@@ -19,6 +19,8 @@ class VNSConfig:
     destroy_size: int = 3
     local_search_rounds: int = 1
     seed: int = 0
+    stagnation_threshold: int = 10
+    strong_shake_trials: int = 4
 
 
 @dataclass
@@ -52,6 +54,23 @@ def _shake(sequence: List[int], neighborhood: int, config: VNSConfig, rng: rando
     return greedy_reconstruct(partial, removed)
 
 
+def _strong_shake(sequence: List[int], config: VNSConfig, rng: random.Random) -> List[int]:
+    n = len(sequence)
+    d_min = max(config.destroy_size + 1, n // 2)
+    best = None
+    for _ in range(max(1, config.strong_shake_trials)):
+        d = rng.randint(min(d_min, n - 1), n - 1)
+        if rng.random() < 0.5:
+            partial, removed = random_destroy(sequence, d, rng)
+        else:
+            partial, removed = block_destroy(sequence, d, rng)
+        candidate = greedy_reconstruct(partial, removed)
+        value = makespan(candidate)
+        if best is None or value < best[0]:
+            best = (value, candidate)
+    return best[1]
+
+
 def _choose_neighborhood(success_count: Dict[int, int], rng: random.Random) -> int:
     total = sum(success_count.values())
     pick = rng.uniform(0, total)
@@ -76,13 +95,18 @@ def run_vns(config: VNSConfig, selector: Optional[OperatorSelector] = None) -> V
     state = 2
     success_count = {neighborhood: 1 for neighborhood in range(6)}
     usage_count = {neighborhood: 0 for neighborhood in range(6)}
+    strong_shake_count = 0
 
     for iteration in range(config.max_iterations):
         if time.perf_counter() - start_time >= config.time_limit:
             break
         neighborhood = selector.select(state) if selector else _choose_neighborhood(success_count, rng)
         usage_count[neighborhood] += 1
-        candidate = _shake(current, neighborhood, config, rng)
+        if no_improve_count >= config.stagnation_threshold:
+            candidate = _strong_shake(current, config, rng)
+            strong_shake_count += 1
+        else:
+            candidate = _shake(current, neighborhood, config, rng)
         candidate = local_search(candidate, max_rounds=config.local_search_rounds)
         candidate_cmax = makespan(candidate)
         old_current = current_cmax
@@ -108,6 +132,7 @@ def run_vns(config: VNSConfig, selector: Optional[OperatorSelector] = None) -> V
         "iterations": len(best_history) - 1,
         "shaking_success_count": success_count,
         "shaking_usage_count": usage_count,
+        "strong_shake_count": strong_shake_count,
     }
     if isinstance(selector, QLearningOperatorSelector):
         metadata.update(
