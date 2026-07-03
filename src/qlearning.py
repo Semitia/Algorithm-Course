@@ -9,6 +9,9 @@ class OperatorSelector:
     def select(self, state: int) -> int:
         raise NotImplementedError
 
+    def select_with_features(self, state: int, features: dict) -> int:
+        return self.select(state)
+
     def update(self, state: int, action: int, reward: float, next_state: int) -> None:
         raise NotImplementedError
 

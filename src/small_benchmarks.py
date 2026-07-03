@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Iterator, List
 
 import data
+from dl_policy import DeepLearningOperatorSelector
 from evaluator import makespan
 from exact_solver import solve_exact_reference
 from ig_vns import VNSConfig, run_vns
@@ -130,11 +131,13 @@ def run_benchmarks(
             vns = run_vns(VNSConfig(seed=seed, time_limit=vns_time_limit, max_iterations=3000, local_search_rounds=1))
             selector = QLearningOperatorSelector(seed=seed)
             qvns = run_vns(VNSConfig(seed=seed, time_limit=vns_time_limit, max_iterations=3000, local_search_rounds=1), selector=selector)
-            incumbent = min([vns.best_sequence, qvns.best_sequence], key=makespan)
+            dl_selector = DeepLearningOperatorSelector()
+            dlvns = run_vns(VNSConfig(seed=seed, time_limit=vns_time_limit, max_iterations=3000, local_search_rounds=1), selector=dl_selector)
+            incumbent = min([vns.best_sequence, qvns.best_sequence, dlvns.best_sequence], key=makespan)
             start = time.perf_counter()
             exact = solve_exact_reference(time_limit=exact_time_limit, workers=workers, incumbent_sequence=incumbent)
             total_exact_time = time.perf_counter() - start
-            best_heuristic = min(vns.best_cmax, qvns.best_cmax)
+            best_heuristic = min(vns.best_cmax, qvns.best_cmax, dlvns.best_cmax)
             exact_value = exact.objective_value
             gap_to_ortools_incumbent = ""
             if exact_value:
@@ -147,7 +150,9 @@ def run_benchmarks(
                     "seed": seed,
                     "vns_cmax": vns.best_cmax,
                     "qvns_cmax": qvns.best_cmax,
+                    "dlvns_cmax": dlvns.best_cmax,
                     "best_heuristic_cmax": best_heuristic,
+                    "dl_model_available": dl_selector.available,
                     "exact_status": exact.status,
                     "exact_cmax": "" if exact_value is None else exact_value,
                     "best_bound": "" if exact.best_bound is None else exact.best_bound,
@@ -155,6 +160,7 @@ def run_benchmarks(
                     "ortools_gap_percent": "" if exact.gap_percent is None else exact.gap_percent,
                     "vns_time": round(vns.elapsed_time, 4),
                     "qvns_time": round(qvns.elapsed_time, 4),
+                    "dlvns_time": round(dlvns.elapsed_time, 4),
                     "exact_time": round(total_exact_time, 4),
                     "best_heuristic_sequence": "-".join(map(str, incumbent)),
                     "exact_sequence": "-".join(map(str, exact.sequence)),
@@ -195,7 +201,7 @@ def main() -> None:
     for row in rows:
         print(
             f"{row['instance']:14s} VNS={row['vns_cmax']} Q-VNS={row['qvns_cmax']} "
-            f"ortools={row['exact_cmax']} status={row['exact_status']} "
+            f"DL-VNS={row['dlvns_cmax']} ortools={row['exact_cmax']} status={row['exact_status']} "
             f"heur_gap={row['gap_to_ortools_incumbent_percent']} solver_gap={row['ortools_gap_percent']}"
         )
     print(f"Summary saved to: {OUTPUT_DIR / 'summary.csv'}")

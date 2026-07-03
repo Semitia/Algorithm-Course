@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from constraints import ensure_feasible
-from evaluator import makespan
+from data import PROCESSING_TIMES, get_machines
+from evaluator import machine_workloads, makespan
 from heuristics import neh_plus_insertion_local_search
 from neighborhoods import block_destroy, greedy_reconstruct, random_destroy, swap_move, block_insertion_move, local_search
 from qlearning import OperatorSelector, QLearningOperatorSelector, reward_from_result, state_from_delta
@@ -71,6 +72,60 @@ def _strong_shake(sequence: List[int], config: VNSConfig, rng: random.Random) ->
     return best[1]
 
 
+def build_state_features(
+    *,
+    current_sequence: List[int],
+    current_cmax: int,
+    best_cmax: int,
+    no_improve_count: int,
+    last_action: int,
+    last_reward: float,
+    iteration: int,
+    max_iterations: int,
+    success_count: Dict[int, int],
+    usage_count: Dict[int, int],
+    strong_shake_available: bool,
+) -> Dict[str, float]:
+    processing_values = [value for times in PROCESSING_TIMES.values() for value in times]
+    workloads = machine_workloads()
+    current_gap = current_cmax - best_cmax
+    position_values = list(range(len(current_sequence)))
+    machine_totals = get_machines()
+    return {
+        "n_jobs": float(len(current_sequence)),
+        "n_machines": float(len(machine_totals)),
+        "current_cmax": float(current_cmax),
+        "best_cmax": float(best_cmax),
+        "current_gap_to_best": float(current_gap),
+        "no_improve_count": float(no_improve_count),
+        "last_action": float(last_action),
+        "last_reward": float(last_reward),
+        "iteration_ratio": float(iteration / max(1, max_iterations)),
+        "strong_shake_available": 1.0 if strong_shake_available else 0.0,
+        "machine_workload_min": float(min(workloads) if workloads else 0),
+        "machine_workload_max": float(max(workloads) if workloads else 0),
+        "machine_workload_mean": float(sum(workloads) / len(workloads) if workloads else 0),
+        "machine_workload_std": _std(workloads),
+        "processing_time_min": float(min(processing_values) if processing_values else 0),
+        "processing_time_max": float(max(processing_values) if processing_values else 0),
+        "processing_time_mean": float(sum(processing_values) / len(processing_values) if processing_values else 0),
+        "processing_time_std": _std(processing_values),
+        "current_sequence_position_min": float(min(position_values) if position_values else 0),
+        "current_sequence_position_max": float(max(position_values) if position_values else 0),
+        "current_sequence_position_mean": float(sum(position_values) / len(position_values) if position_values else 0),
+        "current_sequence_position_std": _std(position_values),
+        **{f"shaking_success_count_{action}": float(success_count.get(action, 0)) for action in range(6)},
+        **{f"shaking_usage_count_{action}": float(usage_count.get(action, 0)) for action in range(6)},
+    }
+
+
+def _std(values: List[int] | List[float]) -> float:
+    if not values:
+        return 0.0
+    mean = sum(values) / len(values)
+    return float((sum((value - mean) ** 2 for value in values) / len(values)) ** 0.5)
+
+
 def _choose_neighborhood(success_count: Dict[int, int], rng: random.Random) -> int:
     total = sum(success_count.values())
     pick = rng.uniform(0, total)
@@ -96,13 +151,31 @@ def run_vns(config: VNSConfig, selector: Optional[OperatorSelector] = None) -> V
     success_count = {neighborhood: 1 for neighborhood in range(6)}
     usage_count = {neighborhood: 0 for neighborhood in range(6)}
     strong_shake_count = 0
+    last_action = -1
+    last_reward = 0.0
 
     for iteration in range(config.max_iterations):
         if time.perf_counter() - start_time >= config.time_limit:
             break
-        neighborhood = selector.select(state) if selector else _choose_neighborhood(success_count, rng)
-        usage_count[neighborhood] += 1
-        if no_improve_count >= config.stagnation_threshold:
+        strong_shake_available = no_improve_count >= config.stagnation_threshold
+        features = build_state_features(
+            current_sequence=current,
+            current_cmax=current_cmax,
+            best_cmax=best_cmax,
+            no_improve_count=no_improve_count,
+            last_action=last_action,
+            last_reward=last_reward,
+            iteration=iteration,
+            max_iterations=config.max_iterations,
+            success_count=success_count,
+            usage_count=usage_count,
+            strong_shake_available=strong_shake_available,
+        )
+        neighborhood = selector.select_with_features(state, features) if selector else _choose_neighborhood(success_count, rng)
+        neighborhood = max(0, min(6, int(neighborhood)))
+        if neighborhood < 6:
+            usage_count[neighborhood] += 1
+        if neighborhood == 6 or strong_shake_available:
             candidate = _strong_shake(current, config, rng)
             strong_shake_count += 1
         else:
@@ -114,17 +187,20 @@ def run_vns(config: VNSConfig, selector: Optional[OperatorSelector] = None) -> V
         accepted = candidate_cmax < current_cmax
         if accepted:
             current, current_cmax = candidate, candidate_cmax
-            success_count[neighborhood] += 1
+            if neighborhood < 6:
+                success_count[neighborhood] += 1
         if candidate_cmax < best_cmax:
             best, best_cmax = candidate[:], candidate_cmax
             no_improve_count = 0
         else:
             no_improve_count += 1
         next_state = state_from_delta(candidate_cmax, old_current, old_best, no_improve_count)
+        reward = reward_from_result(candidate_cmax, old_current, old_best, accepted)
         if selector:
-            reward = reward_from_result(candidate_cmax, old_current, old_best, accepted)
             selector.update(state, neighborhood, reward, next_state)
         state = next_state
+        last_action = neighborhood
+        last_reward = reward
         best_history.append(best_cmax)
         current_history.append(current_cmax)
 
