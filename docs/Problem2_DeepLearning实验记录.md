@@ -196,3 +196,70 @@ DL-VNS 在 6 个实例上均达到参考解。其中 `n12_m6_seed1` 上普通 VN
 
 这比强行宣称 DL 提升更稳，也更符合实验事实。
 
+## 9. 最终消融与多 seed 随机实验
+
+为避免只在少数随机种子上兜圈子，最终增加一轮消融实验，将模块贡献和随机性检验合并：
+
+```bash
+conda activate DeepLearning
+python src/final_ablation_experiment.py ^
+  --seed-count 50 ^
+  --time-limit 8 ^
+  --output-dir outputs/final_ablation
+```
+
+本轮设置为：
+
+```text
+seed = 0..49
+VNS / Q-VNS / DL-VNS 每个算法 50 次
+每次 time_limit = 8s
+```
+
+消融组如下：
+
+| Group | 含义 |
+|---|---|
+| Original | 原始工件顺序 |
+| SPT / LPT | 简单加工时间规则 |
+| Random / Random best | 随机可行解基线 |
+| Constrained NEH | 只使用带约束 NEH 构造初始解 |
+| NEH + Local Search | 在 NEH 上加入局部搜索 |
+| VNS | 加入 shaking 和多邻域搜索 |
+| Q-VNS | 用 Q-learning 替换 VNS 中的算子选择 |
+| DL-VNS | 用 MLP policy 替换 VNS 中的算子选择 |
+
+最终 8 秒预算下的汇总结果为：
+
+| Algorithm | Runs | Best | Mean | Worst | Std | Hit `<=560` |
+|---|---:|---:|---:|---:|---:|---:|
+| VNS | 50 | 559 | 560.46 | 561 | 0.54 | 26/50 |
+| Q-VNS | 50 | 557 | 560.52 | 561 | 0.73 | 20/50 |
+| DL-VNS | 50 | 559 | 560.38 | 561 | 0.60 | 28/50 |
+
+本轮 8 秒实验的 best observed solution 为：
+
+```text
+Cmax = 557
+```
+
+它由 `Q-VNS` 在一个 seed 上找到。以 `BKS = 557` 计算，三种高级算法的 mean RPD 分别为：
+
+| Algorithm | Mean RPD to 557 |
+|---|---:|
+| DL-VNS | 0.6068% |
+| VNS | 0.6212% |
+| Q-VNS | 0.6320% |
+
+需要注意，本轮每次只给 8 秒，因此没有复现 12 秒实验中 VNS 找到的 `Cmax = 554`。这说明两个事实：
+
+- 短时间预算下，DL-VNS 的平均表现略好，命中 `Cmax <= 560` 的次数也最多；
+- 较长时间预算下，传统 VNS 仍可能通过更强随机探索找到更深的好解。
+
+因此最终结论应区分“短时稳定性”和“长时最优潜力”：
+
+```text
+在 50 seed、8 秒预算下，DL-VNS 的平均 Cmax 略优于 VNS/Q-VNS，说明学习型算子选择对短时稳定性有一定帮助；但在 12 秒预算的补充实验中，传统 VNS 找到当前最优 Cmax = 554，说明当前 DL 策略尚未在最优潜力上超过随机自适应 VNS。
+```
+
+这个结论比只报告单次最优更稳健，也能回应“是否被少数 seed 限制”的问题。
