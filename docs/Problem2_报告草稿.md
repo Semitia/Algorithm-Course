@@ -1,85 +1,100 @@
 # Problem 2 作业调度问题报告草稿
 
-## 1. 问题选择与建模
+## 1. 题目选择与问题建模
 
-本项目选择 Problem 2：job scheduling problem。该问题可建模为带额外前后约束的置换流水车间调度问题（Permutation Flow Shop Scheduling Problem, PFSP）。共有 28 个工件、8 台机器。每个工件都必须依次经过机器 1 到机器 8，且所有机器上的工件加工顺序一致，因此解可以直接表示为一个包含 1 到 28 的工件排列。
+本项目选择课程作业中的 **Problem 2: job scheduling problem**。题目给出 28 个工件和 8 台机器，每个工件都必须依次经过机器 1 到机器 8；同一台机器同一时刻只能加工一个工件；所有机器上的工件加工顺序必须完全一致。因此，该问题可以建模为带前后约束的置换流水车间调度问题（Permutation Flow Shop Scheduling Problem, PFSP）。
 
-目标是最小化最后一台机器上最后一个工件的完工时间，即 makespan，记为 `Cmax`。题目还要求集合 `A = {1,2,3,4,5}` 中任一工件不能排在集合 `B = {11,22,23,24,25,28}` 中任一工件之后。实现中使用如下等价约束快速检查：
+解用一个包含 1 到 28 的工件排列表示：
 
 ```text
-max(position(a), a in A) < min(position(b), b in B)
+pi = (pi_1, pi_2, ..., pi_28)
 ```
 
-给定工件序列 `pi` 后，完工时间递推为：
+对给定排列 `pi`，第 `i` 个位置的工件在第 `k` 台机器上的完工时间递推为：
 
 ```text
 C[i][k] = max(C[i-1][k], C[i][k-1]) + p[pi_i][k]
 ```
 
-其中 `i` 是序列中的工件位置，`k` 是机器编号。边界条件为 `C[0][k]=0`、`C[i][0]=0`。
-
-## 2. 编码与约束处理
-
-本项目采用自然排列编码，例如：
+边界条件为：
 
 ```text
-17-12-2-3-...-16-18
+C[0][k] = 0
+C[i][0] = 0
 ```
 
-每个数字表示一个工件编号。该编码和题目中的“所有机器上使用同一加工顺序”一致，评价函数只需要按该排列递推 28 x 8 的完工时间表。
+目标函数是最小化最后一个工件在第 8 台机器上的完工时间：
 
-约束处理分为三类：
+```text
+minimize Cmax = C[28][8]
+```
 
-- 完整解检查：判断是否为 1 到 28 的排列，并检查 A/B 前后约束。
-- 插入构造检查：在 NEH 插入阶段，只接受满足当前部分序列前后关系的候选。
-- 扰动修复：随机扰动或交换后若产生不满足前后关系的完整序列，则按原序列中的相对顺序重排为 `A -> middle -> B`。
+题目还有一个重要前后约束：集合 `A = {1,2,3,4,5}` 中任意工件都不能排在集合 `B = {11,22,23,24,25,28}` 中任意工件之后。程序中使用如下等价条件快速检查：
+
+```text
+max(position(a), a in A) < min(position(b), b in B)
+```
+
+## 2. 解编码与可行性处理
+
+本项目采用自然排列编码。例如：
+
+```text
+2-17-12-13-3-5-10-...-20-18
+```
+
+每个数字代表一个工件编号。该编码与题目要求一致，因为所有机器共享同一加工顺序。
+
+可行性处理分为三层：
+
+- 排列检查：判断是否恰好包含 1 到 28 的所有工件。
+- 前后约束检查：判断 `A` 中工件是否全部位于 `B` 中工件之前。
+- 修复操作：若扰动后违反前后约束，则保持原序列中的相对顺序，将序列重组为 `A -> middle -> B`。
+
+这种处理方式能保证每次评价的解都是满足题目要求的加工序列。
 
 ## 3. 算法设计
 
-### 3.1 Baseline
+### 3.1 基线算法
 
-实现了以下基准算法：
+首先实现若干简单基线，用来衡量复杂算法的实际贡献：
 
-- Original：原始顺序 `1-2-...-28`。
-- SPT：按工件总加工时间升序排列后修复约束。
-- LPT：按工件总加工时间降序排列后修复约束。
-- Random：多次随机排列后修复约束，取最好结果。
+- `Original`：原始顺序 `1-2-...-28`。
+- `SPT`：按总加工时间升序排序后修复约束。
+- `LPT`：按总加工时间降序排序后修复约束。
+- `Random`：随机排列后修复约束。
+- `Random best`：多次随机可行解中取最好结果。
 
-这些方法用于观察简单规则的效果，并为后续启发式算法提供对照。
+### 3.2 约束 NEH 构造启发式
 
-### 3.2 约束 NEH 启发式
-
-NEH 是 PFSP 中常用且效果较好的构造启发式。步骤如下：
+NEH 是 PFSP 中常用且效果较好的构造启发式。本项目使用带前后约束的 NEH：
 
 1. 计算每个工件在 8 台机器上的总加工时间。
 2. 按总加工时间降序排列工件。
-3. 从空序列开始，依次插入工件。
-4. 对每个工件枚举所有插入位置。
-5. 只保留满足 A/B 前后关系的候选部分序列。
+3. 从空序列开始逐个插入工件。
+4. 对当前工件枚举所有插入位置。
+5. 只保留满足前后约束的候选序列。
 6. 选择当前 `Cmax` 最小的插入位置。
 
-### 3.3 局部搜索 LocalSearch
+### 3.3 局部搜索
 
-按照 VNS 文献中的常用口径，局部搜索是 `LocalSearch(x')`，输入是 shaking 之后得到的邻居解，输出是在局部邻域下不能继续改进的解。本文局部搜索使用 first improvement 策略，依次检查以下邻域：
+局部搜索使用 first improvement 策略，依次尝试三类邻域：
 
-- insertion：取出一个工件并插入到另一个位置。
-- swap：交换两个工件。
+- insertion：取出一个工件并插入另一位置。
+- swap：交换两个工件位置。
 - block insertion：移动连续工件块。
 
-如果某个邻域找到更小的 `Cmax`，立即接受该解，并重新从第一个邻域开始搜索；如果当前邻域没有改进，则切换到下一个邻域。所有候选完整序列都经过可行性检查或修复，保证输出满足 A/B 前后约束。
+若某一邻域找到更优解，则接受该解并从第一个邻域重新开始搜索。所有候选解都会经过可行性检查或修复。
 
 ### 3.4 VNS 主算法
 
-本文主算法改为与 Hemmelmayr et al. (2012) 的 VNS 口径一致：先选择 shaking 邻域，在该邻域内随机产生邻居解，然后对邻居解执行局部搜索。流程为：
+VNS 从 `NEH + Local Search` 得到的初始解出发，在迭代中重复执行：
 
-1. 使用 `NEH + Local Search` 生成初始解 `x`。
-2. `ChooseNeighbourhood`：根据各 shaking 邻域过去的成功次数选择邻域 `k`。初始时每个邻域计数为 1，之后若该邻域产生的局部搜索结果改进当前解，则对应计数加 1。
-3. `Shaking(x, k)`：在第 `k` 个 shaking 邻域中随机产生邻居解 `x'`。
-4. `LocalSearch(x')`：使用 3.3 节的局部搜索得到局部最优解 `x''`。
-5. `NeighbourhoodChange`：若 `Cmax(x'') < Cmax(x)`，则令 `x = x''`；否则保留原当前解。
-6. 记录当前最优解和收敛曲线。
+```text
+ChooseNeighbourhood -> Shaking -> LocalSearch -> Update
+```
 
-本文使用 6 类 shaking 邻域：
+使用的 shaking 算子包括：
 
 - remove-2 + greedy insert
 - remove-3 + greedy insert
@@ -87,148 +102,202 @@ NEH 是 PFSP 中常用且效果较好的构造启发式。步骤如下：
 - swap shaking
 - block shaking
 - mixed shaking
+- 停滞时的 strong shaking
 
-其中前三类先随机移除若干工件，再按最小 `Cmax` 的位置逐个贪心插回；后三类分别使用交换、块移动以及混合移除-重构产生随机邻居。
+普通 VNS 使用历史成功次数自适应选择 shaking 算子。若某个算子产生改进，则增加其成功计数，从而提高后续被选择的概率。
 
-### 3.5 Q-learning 邻域选择接口
+### 3.5 Q-VNS
 
-课程 PPT part3 中介绍了 Q-learning 选择元启发式算子的案例。基于同一思想，本文实现了 `Q-VNS`：基础 VNS 使用成功次数轮盘选择 shaking 邻域，`Q-VNS` 则用 Q-learning 选择 shaking 邻域。局部搜索和接受准则保持不变。
+Q-VNS 使用 Q-learning 选择 shaking 算子。状态简化为 4 类：获得新的全局最优解、改善当前解、接近当前解、停滞或明显变差。奖励设计为：刷新全局最优 `+10`，改善当前解 `+3`，持平 `0`，变差或被拒绝为负值。Q-learning 不直接生成排列，只调节 VNS 中的扰动算子。
 
-状态使用 4 类搜索状态：
+### 3.6 DL-VNS
 
-- 0：得到新的全局最优解。
-- 1：优于当前解但未刷新全局最优。
-- 2：接近当前解。
-- 3：搜索停滞或明显变差。
+DL-VNS 使用监督学习训练一个 MLP 算子选择器。输入为 VNS 当前状态统计特征，包括：
 
-动作对应 6 类 shaking 邻域，与 3.4 节一致。奖励设计为：刷新全局最优 `+10`，改进当前解 `+3`，持平 `0`，较差且未接受 `-3`。当前数据规模较小，Q-learning 主要作为增强型邻域选择接口；如果后续有多实例训练数据，可以替换为更稳定的学习策略。
-
-同时保留了 `DeepPolicyStub`，用于后续接入神经网络策略。
-
-## 4. 实验结果
-
-实验环境为 Python，命令如下：
-
-```bash
-conda activate DeepLearning
-python src/main.py --mode final --time-limit 12 --seed 0
+```text
+n_jobs, n_machines, current_cmax, best_cmax,
+no_improve_count, last_action, last_reward,
+iteration_ratio, strong_shake_available,
+machine workload statistics,
+processing time statistics,
+shaking success / usage counts
 ```
 
-机器总负载为：
+输出为 7 类 shaking action。模型结构为：
+
+```text
+Input -> Linear(64) -> ReLU -> Dropout(0.1)
+      -> Linear(32) -> ReLU -> Linear(7)
+```
+
+训练数据由模拟得到：对同一个搜索状态，分别尝试多个 action，经 shaking 和 local search 后计算改进值，选择平均效果较好的 action 作为监督标签。
+
+本轮较完整的 DL 数据规模为：
+
+```text
+train = 2180
+valid = 480
+test  = 480
+total = 3140
+```
+
+由于标签中 action 0 占比较高，训练时使用 class-balanced cross entropy，避免模型退化为只选择多数类算子。最终测试集指标为：
+
+```text
+test accuracy     = 0.5688
+test top-2        = 0.8083
+test mean regret  = 0.9771
+```
+
+## 4. 实验评价体系
+
+参考 `docs/articles` 中 VNS 和混合元启发式论文的常见做法，本项目使用以下指标：
+
+- `best / mean / worst / std`：多 seed 下的解质量和稳定性。
+- `RPD`：相对 best-known solution 的偏差。
+- `gap to lower bound`：相对下界的偏差。
+- `hit count / hit rate`：达到参考好解的次数和比例。
+- `time-to-target`：首次达到给定目标值所需时间。
+- 消融实验：逐层比较 NEH、局部搜索、VNS、Q-VNS、DL-VNS 的贡献。
+
+机器总工作量为：
 
 ```text
 [443, 443, 458, 379, 423, 429, 424, 362]
 ```
 
-因此简单下界为：
+因此一个简单下界为：
 
 ```text
 LB = 458
 ```
 
-短时重复实验的算法对比结果如下。表中 VNS 与 Q-VNS 使用较短单次时间，主要用于观察稳定性；最终解使用 12 秒主运行结果。
+该下界较松，仅用于参考 gap，不代表最优值已经接近 458。
 
-| Algorithm | Best Cmax | Mean Cmax | Worst Cmax | Std | Mean Time(s) |
-|---|---:|---:|---:|---:|---:|
-| Original | 806 | 806 | 806 | 0.0 | 0.0003 |
-| SPT | 778 | 778 | 778 | 0.0 | 0.0003 |
-| LPT | 846 | 846 | 846 | 0.0 | 0.0004 |
-| Random best | 718 | 718 | 718 | 0.0 | 0.0036 |
-| Constrained NEH | 571 | 571 | 571 | 0.0 | 0.0479 |
-| NEH + Local Search | 561 | 561 | 561 | 0.0 | 0.5923 |
-| Random | 718 | 798.9 | 898 | 56.54 | 0.0003 |
-| VNS | 561 | 561 | 561 | 0.0 | 6.3971 |
-| Q-VNS | 561 | 561 | 561 | 0.0 | 6.6769 |
+## 5. 最终结果与消融实验
 
-在 12 秒最终运行中，最优解由 `VNS` 得到：
-
-```text
-17-2-12-3-6-5-4-15-1-28-23-14-19-25-24-11-13-10-26-21-9-27-7-8-20-22-18-16
-```
-
-对应结果：
-
-```text
-Cmax = 560
-Feasible = True
-Gap to lower bound = 22.27%
-```
-
-
-## 5. OR-Tools CP-SAT 精确验证器
-
-为了给启发式算法提供更强的参考，本项目新增了 OR-Tools CP-SAT 验证器。使用方式为：
+最终消融实验使用：
 
 ```bash
 conda activate DeepLearning
-python src/main.py --mode exact --time-limit 60 --workers 8
+python src/final_ablation_experiment.py --seed-count 50 --time-limit 8
 ```
 
-建模方式如下：
+其中 VNS、Q-VNS、DL-VNS 各运行 50 个 seed，每次 8 秒。结果如下：
 
-- `job_at_pos[i]` 表示排列第 `i` 个位置上的工件；
-- `pos_of_job[j]` 表示工件 `j` 在排列中的位置；
-- 使用 `AddInverse(job_at_pos, pos_of_job)` 保证二者互为逆映射，也就保证得到的是完整排列；
-- 对所有 `a in A, b in B` 添加 `pos_of_job[a] < pos_of_job[b]`；
-- 用 `AddElement` 根据当前位置工件编号读取对应机器加工时间；
-- 用 PFSP 完工时间递推约束计算 `Cmax`，并最小化最后位置、最后机器的完工时间。
+| Algorithm | Best Cmax | Mean Cmax | Worst Cmax | Std | Mean Time(s) |
+|---|---:|---:|---:|---:|---:|
+| Original | 806 | 806 | 806 | 0.00 | 0.0001 |
+| SPT | 778 | 778 | 778 | 0.00 | 0.0002 |
+| LPT | 846 | 846 | 846 | 0.00 | 0.0002 |
+| Random best | 718 | 718 | 718 | 0.00 | 0.0164 |
+| Constrained NEH | 571 | 571 | 571 | 0.00 | 0.0246 |
+| NEH + Local Search | 561 | 561 | 561 | 0.00 | 0.4347 |
+| Random | 718 | 802.02 | 898 | 40.81 | 0.0002 |
+| VNS | 559 | 560.46 | 561 | 0.54 | 8.7606 |
+| Q-VNS | 557 | 560.52 | 561 | 0.73 | 8.5506 |
+| DL-VNS | 559 | 560.38 | 561 | 0.60 | 8.9953 |
 
-60 秒运行结果如下：
+8 秒预算下，Q-VNS 找到本轮最好结果 `557`；DL-VNS 的平均 `Cmax` 略低，且达到 `Cmax <= 560` 的次数最多；VNS 的表现与二者非常接近。
+
+此外，在 12 秒代表性运行中，VNS 的 seed 8 找到当前 best-known solution：
 
 ```text
-Status = FEASIBLE
-Objective = 560
-Best bound = 493
-Gap = 11.9643%
+Best Cmax = 554
+Sequence = 2-17-12-13-3-5-10-26-21-9-6-4-1-11-28-14-7-22-15-19-23-25-8-24-27-16-20-18
 Feasible = True
+Gap to LB = (554 - 458) / 458 * 100% = 20.96%
 ```
 
-CP-SAT 找到的参考序列为：
+这说明传统 VNS 保留了较强的随机探索能力，较长时间预算下仍可能找到更深的好解。
 
-```text
-17-12-2-3-6-5-4-1-28-14-19-25-23-24-15-11-13-10-26-21-9-27-7-8-20-22-18-16
+## 6. Time-to-target 实验
+
+为进一步观察搜索效率，补充 time-to-target 实验：
+
+```bash
+python src/time_to_target_experiment.py --seed-count 30 --time-limit 12 --targets 560 559 557
 ```
 
-该结果说明：开源工业级求解器在 60 秒内也找到了 `Cmax = 560` 的可行解，与本项目 VNS 的最好结果一致；但当前下界为 `493`，状态为 `FEASIBLE`，因此还不能声称已经证明全局最优。若需要严格证明最优，可继续增加运行时间，或使用 IBM CP Optimizer、Gurobi、CPLEX、FICO Xpress 等商业求解器进一步验证。
+结果如下：
 
-## 6. 图表输出
+| Algorithm | Target | Hit Count | Hit Rate | Mean Hit Time(s) | Best Final |
+|---|---:|---:|---:|---:|---:|
+| VNS | 560 | 18/30 | 0.6000 | 6.3446 | 554 |
+| Q-VNS | 560 | 14/30 | 0.4667 | 5.6574 | 557 |
+| DL-VNS | 560 | 23/30 | 0.7667 | 7.3680 | 556 |
+| VNS | 559 | 4/30 | 0.1333 | 8.2759 | 554 |
+| Q-VNS | 559 | 3/30 | 0.1000 | 9.3406 | 557 |
+| DL-VNS | 559 | 4/30 | 0.1333 | 9.3271 | 556 |
+| VNS | 557 | 1/30 | 0.0333 | 8.4992 | 554 |
+| Q-VNS | 557 | 1/30 | 0.0333 | 9.8410 | 557 |
+| DL-VNS | 557 | 1/30 | 0.0333 | 13.8660 | 556 |
 
-程序自动生成以下图表，可直接插入最终 Word 报告：
+该结果说明：
 
-- `outputs/gantt.png`：最终解甘特图。
-- `outputs/convergence.png`：VNS 与 Q-VNS 收敛曲线。
-- `outputs/comparison.png`：算法对比图。
+- 若目标为 `Cmax <= 560`，DL-VNS 的命中率最高，短时稳定性较好。
+- Q-VNS 在命中 `560` 的运行中平均更快。
+- 当目标收紧到 `559` 或 `557` 后，三种算法命中率都较低，深层好解主要依赖随机搜索路径。
+- VNS 找到当前 best-known `554`，说明其长时探索潜力仍最强。
+
+## 7. 参考验证
+
+项目中实现了 OR-Tools CP-SAT 参考模型，用于验证建模与产生参考解。此前 60 秒运行曾找到 `Cmax = 560` 的可行解，并给出 best bound `493`，但未证明最优。后续元启发式搜索找到了 `Cmax = 554`，说明 CP-SAT 在有限时间内只能作为参考验证，不能作为本问题的最终最优性证明。
+
+若需要严格证明全局最优，需要更长时间的 CP-SAT 或使用商用求解器进一步验证。
+
+## 8. 图表说明
+
+报告可使用以下图表：
+
+- `outputs/gantt.png`：当前 best-known `Cmax = 554` 的甘特图。
+- `outputs/final_ablation_comparison.png`：最终消融实验算法对比图。
+- `outputs/representative_convergence.png`：VNS/Q-VNS/DL-VNS 代表性收敛曲线。
+- `outputs/convergence.png`：主程序生成的收敛曲线。
 
 ![Gantt](../outputs/gantt.png)
 
-![Convergence](../outputs/convergence.png)
+![Final Ablation Comparison](../outputs/final_ablation_comparison.png)
 
-![Comparison](../outputs/comparison.png)
+![Representative Convergence](../outputs/representative_convergence.png)
 
-## 7. 结论
+## 9. 结论
 
-简单规则算法中，Random、SPT、LPT 与原始顺序相比仍有较大差距。约束 NEH 将 `Cmax` 降到 571，说明针对 PFSP 的构造启发式非常有效。加入插入局部搜索后进一步降到 561。最终 VNS 在 12 秒运行中得到 `Cmax = 560` 的可行解，优于已有 NEH 局部搜索结果。
+本项目将 Problem 2 建模为带前后约束的 PFSP，并实现了从简单规则、约束 NEH、局部搜索到 VNS、Q-VNS、DL-VNS 的完整算法体系。
 
-Q-VNS 已实现 Q-learning shaking 邻域选择框架，可输出 Q 表、邻域使用次数和改进次数。受单实例规模与运行时间影响，本次短时重复实验中 Q-VNS 与基础 VNS 差距不大，但它提供了与课程“机器学习和优化算法结合”主题一致的扩展方向。
+实验表明，约束 NEH 能将 `Cmax` 从原始顺序的 806 降到 571，局部搜索进一步降到 561；VNS、Q-VNS、DL-VNS 都能稳定达到 560 左右。最终当前 best-known solution 由 VNS 在 12 秒代表性运行中找到，`Cmax = 554`。
 
-## 8. 主要源码文件
+学习增强部分的结论需要客观表述：Q-VNS 和 DL-VNS 在短时稳定性、目标命中率方面有一定价值，DL-VNS 在 `Cmax <= 560` 的命中率最高；但当前最优潜力仍来自传统 VNS 的随机探索。由于只有一个真实 28 工件实例，且 DL 特征主要为统计特征，深度学习模块更适合作为探索性增强接口，不宜作为主要性能来源。
+
+最终提交解为：
+
+```text
+2-17-12-13-3-5-10-26-21-9-6-4-1-11-28-14-7-22-15-19-23-25-8-24-27-16-20-18
+Cmax = 554
+```
+
+## 10. 主要源码文件
 
 - `src/data.py`：加工时间、工件集合、机器集合、前后约束集合。
-- `src/constraints.py`：排列检查、前后约束检查、序列修复。
-- `src/evaluator.py`：完工时间表、开始/结束时间表、makespan、下界。
+- `src/constraints.py`：排列检查、前后约束检查、解修复。
+- `src/evaluator.py`：完工时间表、makespan、甘特图所需起止时间、下界。
 - `src/heuristics.py`：baseline、约束 NEH、NEH + 局部搜索。
-- `src/neighborhoods.py`：插入、交换、块移动、贪心重构和局部搜索。
-- `src/ig_vns.py`：VNS 主算法，包括邻域选择、shaking、局部搜索和更新。
-- `src/qlearning.py`：Q-learning shaking 邻域选择器。
-- `src/dl_policy.py`：DeepLearning 策略接口 stub。
-- `src/experiments.py`：重复实验与 CSV 输出。
-- `src/visualize.py`：甘特图、收敛图、对比图。
-- `src/main.py`：命令行入口。
+- `src/neighborhoods.py`：邻域移动、扰动、贪婪重构、局部搜索。
+- `src/ig_vns.py`：VNS 主算法、状态特征、target hit time 记录。
+- `src/qlearning.py`：Q-learning 算子选择器。
+- `src/dl_policy.py`：MLP 算子选择器与模型加载。
+- `src/generate_dl_dataset.py`：监督学习数据生成。
+- `src/train_dl_policy.py`：DL 模型训练。
+- `src/final_ablation_experiment.py`：最终消融实验。
+- `src/time_to_target_experiment.py`：time-to-target 实验。
+- `src/plot_representative_convergence.py`：代表性收敛曲线。
+- `src/visualize.py`：甘特图、收敛曲线、对比图。
+- `src/main.py`：命令行主入口。
 
-## 9. 参考资料
+## 11. 参考文献
 
-1. Nawaz, M., Enscore, E. E., Ham, I. A heuristic algorithm for the m-machine, n-job flow-shop sequencing problem. Omega, 1983.
+1. Nawaz, M., Enscore, E. E., Ham, I. A. A heuristic algorithm for the m-machine, n-job flow-shop sequencing problem. Omega, 1983.
 2. Hemmelmayr, V., Schmid, V., Blum, C. Variable neighbourhood search for the variable sized bin packing problem. Computers & Operations Research, 2012.
-3. Fernandez-Viagas, V., Ruiz, R., Framinan, J. M. A new vision of approximate methods for the permutation flowshop to minimise makespan. European Journal of Operational Research, 2017.
-4. Karimi-Mamaghan, M., Mohammadi, M., Pasdeloup, B., et al. Learning to select operators in meta-heuristics: An integration of Q-learning into the iterated greedy algorithm for the permutation flowshop scheduling problem. European Journal of Operational Research, 2023.
-5. 课程 PPT：`ch13 机器学习和优化算法结合-2026-part2.pdf`、`ch13 机器学习和优化算法结合-2026-part3.pdf`。
+3. Fernandez-Viagas, V., Ruiz, Framinan. A new vision of approximate methods for the permutation flowshop to minimise makespan. European Journal of Operational Research, 2017.
+4. Karimi-Mamaghan et al. Learning to select operators in meta-heuristics: An integration of Q-learning into the iterated greedy algorithm for the permutation flowshop scheduling problem. European Journal of Operational Research, 2023.
+5. 课程 PPT：机器学习与优化算法相关章节。
