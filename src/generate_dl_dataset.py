@@ -56,11 +56,20 @@ def generate_rows(
     repeat: int,
     seed: int,
     local_search_rounds: int,
+    progress_every: int = 10,
 ) -> List[Dict[str, object]]:
     rows: List[Dict[str, object]] = []
     rng = random.Random(seed)
     config = VNSConfig(seed=seed, max_iterations=max(1, samples_per_instance), local_search_rounds=local_search_rounds)
+    total_instances = len(instances)
+    total_target_rows = total_instances * samples_per_instance
     for instance_index, instance in enumerate(instances):
+        if progress_every > 0 and (instance_index == 0 or instance_index % progress_every == 0):
+            print(
+                f"Generating instance {instance_index + 1}/{total_instances}: "
+                f"{instance.name}; rows={len(rows)}/{total_target_rows}",
+                flush=True,
+            )
         with use_instance(instance):
             instance_rng = random.Random(seed + instance_index * 9973)
             current = local_search(neh_plus_insertion_local_search(), max_rounds=local_search_rounds)
@@ -127,6 +136,8 @@ def generate_rows(
                 state = state_from_delta(candidate_cmax, current_cmax, best_cmax, no_improve_count)
                 last_action = action
                 last_reward = reward
+    if progress_every > 0:
+        print(f"Generated rows={len(rows)}/{total_target_rows}", flush=True)
     return rows
 
 
@@ -214,6 +225,7 @@ def main() -> None:
     parser.add_argument("--random-seeds", type=int, default=8)
     parser.add_argument("--include-full", action="store_true")
     parser.add_argument("--local-search-rounds", type=int, default=1)
+    parser.add_argument("--progress-every", type=int, default=10)
     args = parser.parse_args()
 
     instances = collect_instances(
@@ -223,7 +235,14 @@ def main() -> None:
         random_machine_counts=[4, 6, 8],
         include_full=args.include_full,
     )
-    rows = generate_rows(instances, args.samples_per_instance, args.repeat, args.seed, args.local_search_rounds)
+    rows = generate_rows(
+        instances,
+        args.samples_per_instance,
+        args.repeat,
+        args.seed,
+        args.local_search_rounds,
+        progress_every=args.progress_every,
+    )
     splits = split_by_instance(rows, args.seed)
     for split, split_rows in splits.items():
         write_csv(args.output_dir / f"{split}.csv", split_rows)

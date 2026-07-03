@@ -1,0 +1,198 @@
+# Problem 2 Deep Learning 实验记录
+
+## 1. 实验目标
+
+本轮实验不再只验证 Deep Learning 代码链路，而是按较接近计划下限的规模训练 `DL-VNS` 算子选择模型，并检查其是否真正改善 VNS。
+
+Deep Learning 在本项目中的角色是：
+
+```text
+VNS 当前搜索状态 features -> MLP policy -> shaking action
+```
+
+模型不直接生成完整工件排列，而是学习选择 VNS 中的扰动算子。
+
+## 2. 数据规模
+
+使用命令：
+
+```bash
+conda activate DeepLearning
+python src/generate_dl_dataset.py ^
+  --samples-per-instance 20 ^
+  --repeat 1 ^
+  --random-seeds 10 ^
+  --include-full ^
+  --output-dir outputs/dl_dataset_large ^
+  --local-search-rounds 1
+```
+
+生成结果：
+
+```text
+train = 2180
+valid = 480
+test  = 480
+total = 3140
+```
+
+该规模达到原计划建议区间 `3000-10000` 的下限。数据生成耗时明显长于小样本实验，因为每条样本都需要对 7 个 action 执行 shaking 和 local search 来产生监督标签。
+
+## 3. 标签分布问题
+
+大数据集的标签高度不均衡：
+
+| Split | action 0 | action 1 | action 2 | action 3 | action 4 | action 5 | action 6 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| train | 1896 | 64 | 47 | 50 | 32 | 30 | 61 |
+| valid | 418 | 11 | 6 | 10 | 12 | 11 | 12 |
+| test | 413 | 19 | 12 | 11 | 6 | 7 | 12 |
+
+其中 action 0 在训练集中约占 `87%`。如果直接使用普通交叉熵，模型容易学成多数类分类器，即几乎总是选择 action 0。该模型虽然 validation/test accuracy 很高，但接入 VNS 后动作选择缺乏多样性。
+
+因此训练脚本改为支持 class-balanced loss，并默认启用：
+
+```bash
+python src/train_dl_policy.py --class-weight balanced
+```
+
+## 4. 模型结构
+
+当前模型为轻量 MLP：
+
+```text
+Input features
+-> Linear(input_dim, 64)
+-> ReLU
+-> Dropout(0.1)
+-> Linear(64, 32)
+-> ReLU
+-> Linear(32, 7)
+```
+
+输入为 VNS 状态统计特征，包括：
+
+```text
+n_jobs, n_machines, current_cmax, best_cmax,
+no_improve_count, last_action, last_reward,
+iteration_ratio, strong_shake_available,
+machine workload stats,
+processing time stats,
+sequence position stats,
+shaking success / usage counts
+```
+
+输出为 7 类 action：
+
+```text
+0 remove-2 + greedy insert
+1 remove-3 + greedy insert
+2 remove-4 + greedy insert
+3 swap shaking
+4 block shaking
+5 mixed shaking
+6 strong shaking
+```
+
+## 5. 训练结果
+
+使用 class-balanced loss 后，训练命令为：
+
+```bash
+conda activate DeepLearning
+python src/train_dl_policy.py ^
+  --dataset-dir outputs/dl_dataset_large ^
+  --model-dir models ^
+  --epochs 150 ^
+  --batch-size 64 ^
+  --lr 0.001 ^
+  --class-weight balanced
+```
+
+训练结果：
+
+```text
+valid accuracy    = 0.5792
+valid top-2       = 0.7875
+valid mean regret = 1.0500
+
+test accuracy     = 0.5688
+test top-2        = 0.8083
+test mean regret  = 0.9771
+```
+
+与普通交叉熵相比，balanced loss 的 accuracy 更低，但能避免模型退化为单一 action 0 策略。对于优化问题，accuracy 不是唯一目标，更应关注 regret、VNS 解质量、动作分布和多 seed 表现。
+
+## 6. 原 28 工件实例多 seed 结果
+
+使用 10 个 seed，每次 12 秒，对比：
+
+```text
+VNS
+Q-VNS
+DL-VNS
+```
+
+结果目录：
+
+```text
+outputs/dl_eval_large/
+```
+
+汇总结果：
+
+| Algorithm | Best Cmax | Mean Cmax | Worst Cmax | Std Cmax | Mean Time(s) |
+|---|---:|---:|---:|---:|---:|
+| VNS | 554 | 559.6 | 561 | 1.96 | 13.2313 |
+| Q-VNS | 560 | 560.5 | 561 | 0.50 | 13.3668 |
+| DL-VNS | 559 | 560.6 | 561 | 0.66 | 12.4351 |
+
+本轮多 seed 实验发现新的 best-known solution：
+
+```text
+Cmax = 554
+```
+
+以 `BKS = 554` 计算 RPD：
+
+| Algorithm | Mean RPD(%) | Best Cmax | Hit BKS |
+|---|---:|---:|---:|
+| VNS | 1.0108 | 554 | 1/10 |
+| Q-VNS | 1.1733 | 560 | 0/10 |
+| DL-VNS | 1.1913 | 559 | 0/10 |
+
+结论：在原 28 工件实例上，扩大数据规模并使用 balanced loss 后，DL-VNS 能稳定达到 `559-561` 区间，且不再只是固定选择 action 0，但整体仍未超过传统 VNS。VNS 在 10 seed 中找到 `Cmax=554`，是当前最强结果。
+
+## 7. 小规模 benchmark 结果
+
+在 6 个固定 small PFSP benchmark 上，使用当前 DL 模型重跑：
+
+```text
+n10_m6_seed0: DL-VNS = 481
+n10_m6_seed1: DL-VNS = 405
+n12_m6_seed0: DL-VNS = 490
+n12_m6_seed1: DL-VNS = 475
+n14_m6_seed0: DL-VNS = 554
+n14_m6_seed1: DL-VNS = 507
+```
+
+DL-VNS 在 6 个实例上均达到参考解。其中 `n12_m6_seed1` 上普通 VNS 本次停在 `477`，Q-VNS 与 DL-VNS 达到 `475`，说明学习型/自适应算子选择在部分停滞实例上可能有帮助。
+
+## 8. 客观结论
+
+本轮实验支持以下结论：
+
+- 数据规模扩大到 3140 条后，DL 训练不再是走过场。
+- 普通交叉熵会受到标签不均衡影响，容易退化为多数类 action 0。
+- class-balanced loss 能提升动作多样性。
+- DL-VNS 在 small benchmark 上保持了解质量，并在 `n12_m6_seed1` 上达到参考解。
+- 原 28 工件实例上，DL-VNS 未显著优于 VNS；当前最优结果由传统 VNS 找到，为 `Cmax = 554`。
+
+报告中建议将 Deep Learning 写为：
+
+```text
+探索性学习增强模块。实验显示其可以稳定接入 VNS 并保持较好解质量，但在当前特征和数据规模下尚未超过传统 VNS。未来可通过更丰富的序列结构特征、attention/GNN 编码、更多实例和更高质量标签继续改进。
+```
+
+这比强行宣称 DL 提升更稳，也更符合实验事实。
+

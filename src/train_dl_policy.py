@@ -78,6 +78,20 @@ def evaluate(model, torch, x_tensor, y_tensor, score_rows: List[List[float]]) ->
     }
 
 
+def class_weights(labels: List[int], action_count: int = 7) -> List[float]:
+    counts = [labels.count(action) for action in range(action_count)]
+    total = sum(counts)
+    weights = []
+    for count in counts:
+        if count == 0:
+            weights.append(0.0)
+        else:
+            weights.append(total / (action_count * count))
+    positive = [weight for weight in weights if weight > 0]
+    mean_positive = sum(positive) / len(positive) if positive else 1.0
+    return [weight / mean_positive if weight > 0 else 0.0 for weight in weights]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train the DL-VNS MLP operator policy.")
     parser.add_argument("--dataset-dir", type=Path, default=DEFAULT_DATASET_DIR)
@@ -87,6 +101,7 @@ def main() -> None:
     parser.add_argument("--lr", type=float, default=0.001)
     parser.add_argument("--hidden-dim", type=int, default=64)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--class-weight", choices=["none", "balanced"], default="balanced")
     args = parser.parse_args()
 
     torch, nn, DataLoader, TensorDataset = require_torch()
@@ -117,7 +132,8 @@ def main() -> None:
 
     model = OperatorPolicyMLP(len(feature_names), hidden_dim=args.hidden_dim, action_count=7)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
-    loss_fn = nn.CrossEntropyLoss()
+    weight_values = class_weights(y_train) if args.class_weight == "balanced" else [1.0] * 7
+    loss_fn = nn.CrossEntropyLoss(weight=torch.tensor(weight_values, dtype=torch.float32))
     best_state = None
     best_metric = float("inf")
     best_valid = {}
@@ -162,6 +178,8 @@ def main() -> None:
         "feature_std": stds,
         "hidden_dim": args.hidden_dim,
         "action_count": 7,
+        "class_weight": args.class_weight,
+        "class_weight_values": weight_values,
         "metrics": metrics,
         "train_rows": len(train_rows),
         "valid_rows": len(valid_rows),
