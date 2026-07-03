@@ -45,11 +45,14 @@ def get_processing_times() -> ProcessingTimes:
 
 
 def get_jobs() -> List[int]:
-    return list(range(1, 29))
+    return sorted(PROCESSING_TIMES)
 
 
 def get_machines() -> List[int]:
-    return list(range(1, 9))
+    if not PROCESSING_TIMES:
+        return []
+    machine_count = len(next(iter(PROCESSING_TIMES.values())))
+    return list(range(1, machine_count + 1))
 
 
 def get_precedence_sets() -> Tuple[set[int], set[int]]:

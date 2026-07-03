@@ -4,6 +4,7 @@ import random
 from typing import Iterable, List, Tuple
 
 from constraints import ensure_feasible, is_feasible, is_precedence_feasible, repair_partial_sequence
+from data import get_jobs
 from evaluator import makespan
 
 
@@ -58,7 +59,7 @@ def greedy_reconstruct(partial_sequence: List[int], removed_jobs: Iterable[int])
         best = None
         for pos in range(len(partial) + 1):
             candidate = partial[:pos] + [job] + partial[pos:]
-            if len(candidate) == 28 and not is_feasible(candidate):
+            if len(candidate) == len(get_jobs()) and not is_feasible(candidate):
                 continue
             if not is_precedence_feasible(candidate):
                 candidate = repair_partial_sequence(candidate)
