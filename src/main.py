@@ -9,7 +9,7 @@ from evaluator import simple_lower_bound, validate_solution
 from exact_solver import load_incumbent_sequence, solve_exact_reference, write_exact_result
 from experiments import run_experiments
 from heuristics import baseline_results
-from ig_vns import IGVNSConfig, run_ig_vns
+from ig_vns import VNSConfig, run_vns
 from qlearning import QLearningOperatorSelector
 from visualize import plot_comparison, plot_convergence, plot_gantt, write_convergence_csv
 
@@ -26,10 +26,10 @@ def run_baseline() -> None:
 
 def run_final(time_limit: float = 12.0, seed: int = 0) -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    ig = run_ig_vns(IGVNSConfig(seed=seed, time_limit=time_limit, max_iterations=6000, local_search_rounds=1))
+    vns = run_vns(VNSConfig(seed=seed, time_limit=time_limit, max_iterations=6000, local_search_rounds=1))
     selector = QLearningOperatorSelector(seed=seed)
-    qig = run_ig_vns(IGVNSConfig(seed=seed, time_limit=time_limit, max_iterations=6000, local_search_rounds=1), selector=selector)
-    best_label, best_result = min([("IG-VNS", ig), ("QIG-VNS", qig)], key=lambda item: item[1].best_cmax)
+    qvns = run_vns(VNSConfig(seed=seed, time_limit=time_limit, max_iterations=6000, local_search_rounds=1), selector=selector)
+    best_label, best_result = min([("VNS", vns), ("Q-VNS", qvns)], key=lambda item: item[1].best_cmax)
     validation = validate_solution(best_result.best_sequence)
     payload = {
         "algorithm": best_label,
@@ -39,14 +39,14 @@ def run_final(time_limit: float = 12.0, seed: int = 0) -> None:
         "lower_bound": validation["lower_bound"],
         "gap_to_lower_bound_percent": round((best_result.best_cmax - simple_lower_bound()) / simple_lower_bound() * 100, 2),
         "machine_workloads": validation["machine_workloads"],
-        "ig_vns": {"best_cmax": ig.best_cmax, "elapsed_time": round(ig.elapsed_time, 4), "metadata": ig.metadata},
-        "qig_vns": {"best_cmax": qig.best_cmax, "elapsed_time": round(qig.elapsed_time, 4), "metadata": qig.metadata},
+        "vns": {"best_cmax": vns.best_cmax, "elapsed_time": round(vns.elapsed_time, 4), "metadata": vns.metadata},
+        "q_vns": {"best_cmax": qvns.best_cmax, "elapsed_time": round(qvns.elapsed_time, 4), "metadata": qvns.metadata},
     }
     (OUTPUT_DIR / "best_solution.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    write_convergence_csv(OUTPUT_DIR / "convergence.csv", {"IG-VNS": ig.best_history, "QIG-VNS": qig.best_history})
+    write_convergence_csv(OUTPUT_DIR / "convergence.csv", {"VNS": vns.best_history, "Q-VNS": qvns.best_history})
     plot_gantt(best_result.best_sequence, OUTPUT_DIR / "gantt.png")
-    plot_convergence({"IG-VNS": ig.best_history, "QIG-VNS": qig.best_history}, OUTPUT_DIR / "convergence.png")
-    rows = run_experiments(OUTPUT_DIR, random_runs=10, ig_runs=3, qig_runs=3, time_limit=max(3.0, time_limit / 2))
+    plot_convergence({"VNS": vns.best_history, "Q-VNS": qvns.best_history}, OUTPUT_DIR / "convergence.png")
+    rows = run_experiments(OUTPUT_DIR, random_runs=10, vns_runs=3, qvns_runs=3, time_limit=max(3.0, time_limit / 2))
     plot_comparison(OUTPUT_DIR / "experiment_summary.csv", OUTPUT_DIR / "comparison.png")
     print(f"Best algorithm: {best_label}")
     print(f"Best Cmax: {best_result.best_cmax}")
@@ -58,8 +58,8 @@ def run_final(time_limit: float = 12.0, seed: int = 0) -> None:
 
 def run_qlearning(time_limit: float = 12.0, seed: int = 0) -> None:
     selector = QLearningOperatorSelector(seed=seed)
-    result = run_ig_vns(IGVNSConfig(seed=seed, time_limit=time_limit, max_iterations=6000), selector=selector)
-    print(f"QIG-VNS Cmax={result.best_cmax} feasible={is_feasible(result.best_sequence)} time={result.elapsed_time:.3f}s")
+    result = run_vns(VNSConfig(seed=seed, time_limit=time_limit, max_iterations=6000), selector=selector)
+    print(f"Q-VNS Cmax={result.best_cmax} feasible={is_feasible(result.best_sequence)} time={result.elapsed_time:.3f}s")
     print("Sequence: " + "-".join(map(str, result.best_sequence)))
     print("Operator usage:", selector.usage_count)
     print("Operator improvement:", selector.improvement_count)

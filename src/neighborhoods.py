@@ -111,7 +111,7 @@ def block_insertion_search(sequence: List[int], max_block: int = 3) -> List[int]
     return current
 
 
-def vns_local_search(sequence: List[int], max_rounds: int = 2) -> List[int]:
+def local_search(sequence: List[int], max_rounds: int = 2) -> List[int]:
     current = ensure_feasible(sequence)
     neighborhoods = [first_improvement_insertion, first_improvement_swap, block_insertion_search]
     for _ in range(max_rounds):

@@ -9,11 +9,11 @@ from typing import Dict, List
 from constraints import is_feasible
 from evaluator import makespan
 from heuristics import baseline_results, random_feasible
-from ig_vns import IGVNSConfig, run_ig_vns
+from ig_vns import VNSConfig, run_vns
 from qlearning import QLearningOperatorSelector
 
 
-def run_experiments(output_dir: Path, random_runs: int = 10, ig_runs: int = 5, qig_runs: int = 5, time_limit: float = 10.0) -> List[Dict[str, object]]:
+def run_experiments(output_dir: Path, random_runs: int = 10, vns_runs: int = 5, qvns_runs: int = 5, time_limit: float = 10.0) -> List[Dict[str, object]]:
     rows: List[Dict[str, object]] = []
     for name, cmax, seq, elapsed in baseline_results(random_runs=random_runs):
         rows.append(_row(name, None, cmax, seq, elapsed))
@@ -21,13 +21,13 @@ def run_experiments(output_dir: Path, random_runs: int = 10, ig_runs: int = 5, q
         start = time.perf_counter()
         seq = random_feasible(seed)
         rows.append(_row("Random", seed, makespan(seq), seq, time.perf_counter() - start))
-    for seed in range(ig_runs):
-        result = run_ig_vns(IGVNSConfig(seed=seed, time_limit=time_limit, max_iterations=4000))
-        rows.append(_row("IG-VNS", seed, result.best_cmax, result.best_sequence, result.elapsed_time))
-    for seed in range(qig_runs):
+    for seed in range(vns_runs):
+        result = run_vns(VNSConfig(seed=seed, time_limit=time_limit, max_iterations=4000))
+        rows.append(_row("VNS", seed, result.best_cmax, result.best_sequence, result.elapsed_time))
+    for seed in range(qvns_runs):
         selector = QLearningOperatorSelector(seed=seed)
-        result = run_ig_vns(IGVNSConfig(seed=seed, time_limit=time_limit, max_iterations=4000), selector=selector)
-        rows.append(_row("QIG-VNS", seed, result.best_cmax, result.best_sequence, result.elapsed_time))
+        result = run_vns(VNSConfig(seed=seed, time_limit=time_limit, max_iterations=4000), selector=selector)
+        rows.append(_row("Q-VNS", seed, result.best_cmax, result.best_sequence, result.elapsed_time))
     write_experiment_csv(output_dir / "experiment_results.csv", rows)
     write_summary_csv(output_dir / "experiment_summary.csv", rows)
     return rows

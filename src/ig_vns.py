@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import random
 import time
 from dataclasses import dataclass, field
@@ -9,23 +8,21 @@ from typing import Dict, List, Optional
 from constraints import ensure_feasible
 from evaluator import makespan
 from heuristics import neh_plus_insertion_local_search
-from neighborhoods import block_destroy, greedy_reconstruct, random_destroy, swap_move, block_insertion_move, vns_local_search
+from neighborhoods import block_destroy, greedy_reconstruct, random_destroy, swap_move, block_insertion_move, local_search
 from qlearning import OperatorSelector, QLearningOperatorSelector, reward_from_result, state_from_delta
 
 
 @dataclass
-class IGVNSConfig:
+class VNSConfig:
     max_iterations: int = 5000
     time_limit: float = 20.0
     destroy_size: int = 3
-    temperature: float = 8.0
     local_search_rounds: int = 1
     seed: int = 0
-    use_repair: bool = True
 
 
 @dataclass
-class IGVNSResult:
+class VNSResult:
     best_sequence: List[int]
     best_cmax: int
     best_history: List[int]
@@ -34,16 +31,16 @@ class IGVNSResult:
     metadata: Dict[str, object] = field(default_factory=dict)
 
 
-def _apply_action(sequence: List[int], action: int, config: IGVNSConfig, rng: random.Random) -> List[int]:
+def _shake(sequence: List[int], neighborhood: int, config: VNSConfig, rng: random.Random) -> List[int]:
     n = len(sequence)
-    if action in (0, 1, 2):
-        d = min(n - 1, action + 2)
+    if neighborhood in (0, 1, 2):
+        d = min(n - 1, neighborhood + 2)
         partial, removed = random_destroy(sequence, d, rng)
         return greedy_reconstruct(partial, removed)
-    if action == 3:
+    if neighborhood == 3:
         i, j = rng.sample(range(n), 2)
         return ensure_feasible(swap_move(sequence, i, j))
-    if action == 4:
+    if neighborhood == 4:
         length = min(config.destroy_size, rng.randint(2, 4), n - 1)
         start = rng.randrange(0, n - length + 1)
         pos = rng.randrange(0, n - length + 1)
@@ -55,10 +52,21 @@ def _apply_action(sequence: List[int], action: int, config: IGVNSConfig, rng: ra
     return greedy_reconstruct(partial, removed)
 
 
-def run_ig_vns(config: IGVNSConfig, selector: Optional[OperatorSelector] = None) -> IGVNSResult:
+def _choose_neighborhood(success_count: Dict[int, int], rng: random.Random) -> int:
+    total = sum(success_count.values())
+    pick = rng.uniform(0, total)
+    cumulative = 0.0
+    for neighborhood, count in success_count.items():
+        cumulative += count
+        if pick <= cumulative:
+            return neighborhood
+    return max(success_count)
+
+
+def run_vns(config: VNSConfig, selector: Optional[OperatorSelector] = None) -> VNSResult:
     rng = random.Random(config.seed)
     start_time = time.perf_counter()
-    current = vns_local_search(neh_plus_insertion_local_search(), max_rounds=config.local_search_rounds)
+    current = local_search(neh_plus_insertion_local_search(), max_rounds=config.local_search_rounds)
     current_cmax = makespan(current)
     best = current[:]
     best_cmax = current_cmax
@@ -66,22 +74,23 @@ def run_ig_vns(config: IGVNSConfig, selector: Optional[OperatorSelector] = None)
     current_history = [current_cmax]
     no_improve_count = 0
     state = 2
+    success_count = {neighborhood: 1 for neighborhood in range(6)}
+    usage_count = {neighborhood: 0 for neighborhood in range(6)}
 
     for iteration in range(config.max_iterations):
         if time.perf_counter() - start_time >= config.time_limit:
             break
-        action = selector.select(state) if selector else rng.randrange(6)
-        candidate = _apply_action(current, action, config, rng)
-        candidate = vns_local_search(candidate, max_rounds=config.local_search_rounds)
+        neighborhood = selector.select(state) if selector else _choose_neighborhood(success_count, rng)
+        usage_count[neighborhood] += 1
+        candidate = _shake(current, neighborhood, config, rng)
+        candidate = local_search(candidate, max_rounds=config.local_search_rounds)
         candidate_cmax = makespan(candidate)
         old_current = current_cmax
         old_best = best_cmax
-        accepted = candidate_cmax <= current_cmax
-        if not accepted:
-            temperature = max(0.001, config.temperature * (0.995 ** iteration))
-            accepted = rng.random() < math.exp(-(candidate_cmax - current_cmax) / temperature)
+        accepted = candidate_cmax < current_cmax
         if accepted:
             current, current_cmax = candidate, candidate_cmax
+            success_count[neighborhood] += 1
         if candidate_cmax < best_cmax:
             best, best_cmax = candidate[:], candidate_cmax
             no_improve_count = 0
@@ -90,12 +99,16 @@ def run_ig_vns(config: IGVNSConfig, selector: Optional[OperatorSelector] = None)
         next_state = state_from_delta(candidate_cmax, old_current, old_best, no_improve_count)
         if selector:
             reward = reward_from_result(candidate_cmax, old_current, old_best, accepted)
-            selector.update(state, action, reward, next_state)
+            selector.update(state, neighborhood, reward, next_state)
         state = next_state
         best_history.append(best_cmax)
         current_history.append(current_cmax)
 
-    metadata: Dict[str, object] = {"iterations": len(best_history) - 1}
+    metadata: Dict[str, object] = {
+        "iterations": len(best_history) - 1,
+        "shaking_success_count": success_count,
+        "shaking_usage_count": usage_count,
+    }
     if isinstance(selector, QLearningOperatorSelector):
         metadata.update(
             {
@@ -104,7 +117,7 @@ def run_ig_vns(config: IGVNSConfig, selector: Optional[OperatorSelector] = None)
                 "operator_improvement": selector.improvement_count,
             }
         )
-    return IGVNSResult(
+    return VNSResult(
         best_sequence=best,
         best_cmax=best_cmax,
         best_history=best_history,
